@@ -181,6 +181,7 @@ macOS 27.2 で生成された出力に対して以下を確認済みです：
 
 ## 制限事項・注意点
 
-- **非公開アセットおよび非公開セレクタ**: `CoreGlyphsPrivate.bundle` および `NSSymbolImageRep` の `outlinePath` セレクタは Apple の非公開実装であり、今後の macOS アップデートでパスや動作が変更される可能性があります。
-- **モノクロ単一パスへの展開**: `outlinePath` はシンボルのモノクロ輪郭を単一の `<path>` として出力します。`Assets.car` 内のマルチカラーや階層（Hierarchical）レイヤー情報は色別の `<path>` には分割されません。
-- **ライセンス・利用規約**: `CoreGlyphsPrivate.bundle` 内のシンボルは Apple の著作物です。ご自身の配布物にプライベート SF Symbolsを組み込むと、 Apple の知的財産権を侵害する可能性があります。利用にあたっては Apple の規約・ガイドラインに従ってください。このスクリプトは教育および研究目的でのみ使用することを意図しています。
+> [!WARNING]
+>- **非公開アセットおよび非公開セレクタ**: `CoreGlyphsPrivate.bundle` および `NSSymbolImageRep` の `outlinePath` セレクタは Apple の非公開実装であり、今後の macOS アップデートでパスや動作が変更される可能性があります。
+>- **モノクロ単一パスへの展開**: `outlinePath` はシンボルのモノクロ輪郭を単一の `<path>` として出力します。`Assets.car` 内のマルチカラーや階層（Hierarchical）レイヤー情報は色別の `<path>` には分割されません。
+>- **ライセンス・利用規約**: `CoreGlyphsPrivate.bundle` 内のシンボルは Apple の著作物です。ご自身の配布物にプライベート SF Symbolsを組み込むと、 Apple の知的財産権を侵害する可能性があります。利用にあたっては Apple の規約・ガイドラインに従ってください。このスクリプトは教育および研究目的でのみ使用することを意図しています。
