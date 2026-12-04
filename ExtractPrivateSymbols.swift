@@ -275,42 +275,98 @@ func formatNumber(_ value: CGFloat) -> String {
     return str
 }
 
-func svgString(from path: NSBezierPath) -> String? {
-    let bounds = path.bounds
+func cgPath(from bezierPath: NSBezierPath) -> CGPath {
+    let path = CGMutablePath()
+    var points = [NSPoint](repeating: .zero, count: 3)
+    for i in 0..<bezierPath.elementCount {
+        switch bezierPath.element(at: i, associatedPoints: &points) {
+        case .moveTo:
+            path.move(to: points[0])
+        case .lineTo:
+            path.addLine(to: points[0])
+        case .curveTo, .cubicCurveTo:
+            path.addCurve(to: points[2], control1: points[0], control2: points[1])
+        case .quadraticCurveTo:
+            path.addQuadCurve(to: points[1], control: points[0])
+        case .closePath:
+            path.closeSubpath()
+        @unknown default:
+            break
+        }
+    }
+    return path
+}
+
+/// Composes monochrome vector layers in painter's order, applying eraser-layer
+/// knockouts before adding positive opacity ink so masks stay transparent in SVG.
+func composeMonochromePath(from layers: [AnyObject]) -> CGPath {
+    var accumulated = CGMutablePath() as CGPath
+    for layer in layers {
+        let isEraser = (layer.value(forKey: "isEraserLayer") as? Bool) ?? false
+        let opacity = (layer.value(forKey: "opacity") as? Double) ?? 1.0
+
+        let layerPath: CGPath?
+        if let sublayers = layer.perform(NSSelectorFromString("sublayers"))?.takeUnretainedValue() as? [AnyObject],
+           !sublayers.isEmpty {
+            layerPath = composeMonochromePath(from: sublayers)
+        } else if let rawShape = layer.perform(NSSelectorFromString("shape"))?.takeUnretainedValue() {
+            layerPath = unsafeBitCast(Unmanaged.passUnretained(rawShape).toOpaque(), to: CGPath.self)
+        } else {
+            layerPath = nil
+        }
+
+        guard let path = layerPath, !path.isEmpty else { continue }
+        if isEraser && !accumulated.isEmpty {
+            accumulated = accumulated.subtracting(path, using: .winding)
+        }
+        if opacity > 0 {
+            accumulated = accumulated.isEmpty ? path : accumulated.union(path, using: .winding)
+        }
+    }
+    return accumulated
+}
+
+func resolvedSymbolCGPath(for rep: NSImageRep) -> (path: CGPath, fillRule: String)? {
+    if let vectorGlyph = rep.perform(NSSelectorFromString("vectorGlyph"))?.takeUnretainedValue(),
+       let layers = vectorGlyph.perform(NSSelectorFromString("monochromeLayers"))?.takeUnretainedValue() as? [AnyObject],
+       !layers.isEmpty {
+        let composed = composeMonochromePath(from: layers)
+        if !composed.isEmpty {
+            return (composed, "nonzero")
+        }
+    }
+
+    if let bezier = rep.perform(NSSelectorFromString("outlinePath"))?.takeUnretainedValue() as? NSBezierPath {
+        let fillRule = bezier.windingRule == .evenOdd ? "evenodd" : "nonzero"
+        return (cgPath(from: bezier), fillRule)
+    }
+    return nil
+}
+
+func svgString(from cgPath: CGPath, fillRule: String = "nonzero") -> String? {
+    let bounds = cgPath.boundingBoxOfPath
     guard bounds.width > 0, bounds.height > 0 else { return nil }
 
     let minX = bounds.minX
     let minY = bounds.minY
     var commands: [String] = []
-    commands.reserveCapacity(path.elementCount)
 
-    var points = [NSPoint](repeating: .zero, count: 3)
-    for i in 0..<path.elementCount {
-        let type = path.element(at: i, associatedPoints: &points)
-        switch type {
-        case .moveTo:
-            let x = formatNumber(points[0].x - minX)
-            let y = formatNumber(points[0].y - minY)
-            commands.append("M\(x) \(y)")
-        case .lineTo:
-            let x = formatNumber(points[0].x - minX)
-            let y = formatNumber(points[0].y - minY)
-            commands.append("L\(x) \(y)")
-        case .curveTo, .cubicCurveTo:
-            let x1 = formatNumber(points[0].x - minX)
-            let y1 = formatNumber(points[0].y - minY)
-            let x2 = formatNumber(points[1].x - minX)
-            let y2 = formatNumber(points[1].y - minY)
-            let x = formatNumber(points[2].x - minX)
-            let y = formatNumber(points[2].y - minY)
-            commands.append("C\(x1) \(y1) \(x2) \(y2) \(x) \(y)")
-        case .quadraticCurveTo:
-            let x1 = formatNumber(points[0].x - minX)
-            let y1 = formatNumber(points[0].y - minY)
-            let x = formatNumber(points[1].x - minX)
-            let y = formatNumber(points[1].y - minY)
-            commands.append("Q\(x1) \(y1) \(x) \(y)")
-        case .closePath:
+    cgPath.applyWithBlock { elementPtr in
+        let element = elementPtr.pointee
+        switch element.type {
+        case .moveToPoint:
+            let p = element.points[0]
+            commands.append("M\(formatNumber(p.x - minX)) \(formatNumber(p.y - minY))")
+        case .addLineToPoint:
+            let p = element.points[0]
+            commands.append("L\(formatNumber(p.x - minX)) \(formatNumber(p.y - minY))")
+        case .addQuadCurveToPoint:
+            let c = element.points[0], p = element.points[1]
+            commands.append("Q\(formatNumber(c.x - minX)) \(formatNumber(c.y - minY)) \(formatNumber(p.x - minX)) \(formatNumber(p.y - minY))")
+        case .addCurveToPoint:
+            let c1 = element.points[0], c2 = element.points[1], p = element.points[2]
+            commands.append("C\(formatNumber(c1.x - minX)) \(formatNumber(c1.y - minY)) \(formatNumber(c2.x - minX)) \(formatNumber(c2.y - minY)) \(formatNumber(p.x - minX)) \(formatNumber(p.y - minY))")
+        case .closeSubpath:
             commands.append("Z")
         @unknown default:
             break
@@ -320,7 +376,6 @@ func svgString(from path: NSBezierPath) -> String? {
     guard !commands.isEmpty else { return nil }
     let width = formatNumber(bounds.width)
     let height = formatNumber(bounds.height)
-    let fillRule = path.windingRule == .evenOdd ? "evenodd" : "nonzero"
     let d = commands.joined(separator: " ")
 
     return """
@@ -355,8 +410,8 @@ for name in symbolNames {
 
     if exportFormat.includesSVG {
         if let rep = configured.representations.first,
-           let path = rep.perform(NSSelectorFromString("outlinePath"))?.takeUnretainedValue() as? NSBezierPath,
-           let svg = svgString(from: path),
+           let resolved = resolvedSymbolCGPath(for: rep),
+           let svg = svgString(from: resolved.path, fillRule: resolved.fillRule),
            let data = svg.data(using: .utf8) {
             let outURL = svgDirURL.appendingPathComponent("\(name).svg")
             try data.write(to: outURL)
