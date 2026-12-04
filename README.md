@@ -122,22 +122,25 @@ let configured = baseImage.withSymbolConfiguration(config) ?? baseImage
 
 `bundle.image(forResource:)` は `NSSymbolImageRep` を保持する `NSImage` を返します。`NSImage.SymbolConfiguration(pointSize: pointSize, weight: symbolWeight.nsWeight)` を適用することで、抽出前にベクターシンボルのサイズとウェイトを反映できます。
 
-### 3. `outlinePath` を使ったベクター SVG 抽出
+### 3. `vectorGlyph.monochromeLayers` を使ったベクター SVG 抽出
 
-標準の AppKit PDF 出力（`NSImageView.dataWithPDF(inside:)` や `CGPDFContext` への描画）では、`NSSymbolImageRep` がベクターパスではなく埋め込みビットマップ画像（`/Im1 Do`）としてラスター化されます。純粋なベクターパスを取得するため、本スクリプトでは次の処理を行います：
+標準の AppKit PDF 出力（`NSImageView.dataWithPDF(inside:)` や `CGPDFContext` への描画）では、`NSSymbolImageRep` がベクターパスではなく埋め込みビットマップ画像（`/Im1 Do`）としてラスター化されます。また `outlinePath` 単体では透過マスク用のイレースレイヤー（`isEraserLayer == true` かつ `opacity == 0.0`）も塗りつぶしパスとして連結されてしまうため、本スクリプトでは次の処理を行います：
 
-1. `configured.representations.first`（`NSSymbolImageRep`）から `outlinePath` セレクタを呼び出し、`NSBezierPath` を取得します。
-2. **座標の正規化（`svgString(from:)`）**:
-   - `bounds = path.bounds` を取得します。
+1. `configured.representations.first`（`NSSymbolImageRep`）の `vectorGlyph` から `monochromeLayers` を取得し、`composeMonochromePath(from:)` でペインターズオーダー（背面から前面）に `CGPath` を合成します（`monochromeLayers` が取得できない場合のみ `outlinePath` にフォールバックします）。
+   - サブレイヤーを持つグループレイヤーは再帰的に合成します。
+   - `isEraserLayer == true` のレイヤーは `subtracting(_:using: .winding)` で背景パスをくり抜きます。
+   - `opacity > 0` のレイヤーは `union(_:using: .winding)` でパスを結合します（そのため `opacity == 0.0` のイレースレイヤーは純粋な透過マスクとして機能します）。
+2. **座標の正規化（`svgString(from:fillRule:)`）**:
+   - `bounds = cgPath.boundingBoxOfPath` を取得します。
    - グリフが `viewBox="0 0 <width> <height>"` 内の `(0, 0)` から始まるよう、すべての座標を `(-bounds.minX, -bounds.minY)` だけ平行移動します。
-   - **Y 軸の反転は行いません**：`NSSymbolImageRep.outlinePath` はすでに上から下（`+y` が下向き）の座標系を使用しているため、SVG の座標系とそのまま一致します（反転すると上下逆になります）。
-   - `NSBezierPath.ElementType` の各要素を SVG パスコマンドへ変換します：
-     - `.moveTo` → `M x y`
-     - `.lineTo` → `L x y`
-     - `.curveTo` / `.cubicCurveTo` → `C x1 y1 x2 y2 x y`
-     - `.quadraticCurveTo` → `Q x1 y1 x y`
-     - `.closePath` → `Z`
-   - `path.windingRule`（`evenodd` / `nonzero`）を保持し、`<path fill="#000000" fill-rule="..." d="..."/>` として出力します。
+   - **Y 軸の反転は行いません**：`CUIVectorGlyphLayer.shape` および `outlinePath` はすでに上から下（`+y` が下向き）の座標系を使用しているため、SVG の座標系とそのまま一致します（反転すると上下逆になります）。
+   - `CGPathElementType` の各要素を SVG パスコマンドへ変換します：
+     - `.moveToPoint` → `M x y`
+     - `.addLineToPoint` → `L x y`
+     - `.addCurveToPoint` → `C x1 y1 x2 y2 x y`
+     - `.addQuadCurveToPoint` → `Q x1 y1 x y`
+     - `.closeSubpath` → `Z`
+   - `<path fill="#000000" fill-rule="..." d="..."/>` として出力します。
    - 座標値は `formatNumber(_:)` で小数点以下最大 3 桁に丸め、末尾の不要な `0` を除去します。
 
 ### 4. ラスター PNG 抽出
